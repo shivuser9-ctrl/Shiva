@@ -1,0 +1,258 @@
+SCREEN STUDIO - poora code
+Har hissa usi naam/folder ki alag file mein rakhein.
+
+
+========== FILE: settings.gradle ==========
+
+pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+rootProject.name = "ScreenStudio"
+include ':app'
+
+
+========== FILE: build.gradle ==========
+
+plugins {
+  id 'com.android.application' version '8.7.3' apply false
+  id 'org.jetbrains.kotlin.android' version '2.0.21' apply false
+}
+
+
+========== FILE: app/build.gradle ==========
+
+plugins { id 'com.android.application'; id 'org.jetbrains.kotlin.android' }
+android {
+  namespace 'com.screenstudio'
+  compileSdk 35
+  defaultConfig { applicationId 'com.screenstudio'; minSdk 26; targetSdk 35; versionCode 1; versionName '1.0' }
+  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+  kotlinOptions { jvmTarget = '17' }
+}
+
+
+========== FILE: app/src/main/AndroidManifest.xml ==========
+
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <queries><intent>
+    <action android:name="android.intent.action.MAIN"/>
+    <category android:name="android.intent.category.LAUNCHER"/>
+  </intent></queries>
+  <application android:label="Screen Studio" android:icon="@android:drawable/sym_def_app_icon">
+    <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
+      android:theme="@android:style/Theme.DeviceDefault.Wallpaper.NoTitleBar">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.HOME"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+      </intent-filter>
+    </activity>
+    <service android:name=".ClockWallpaper" android:exported="true"
+      android:permission="android.permission.BIND_WALLPAPER">
+      <intent-filter><action android:name="android.service.wallpaper.WallpaperService"/></intent-filter>
+      <meta-data android:name="android.service.wallpaper" android:resource="@xml/wallpaper"/>
+    </service>
+  </application>
+</manifest>
+
+
+========== FILE: app/src/main/res/xml/wallpaper.xml ==========
+
+<wallpaper xmlns:android="http://schemas.android.com/apk/res/android"/>
+
+
+========== FILE: app/src/main/java/com/screenstudio/ClockWallpaper.kt ==========
+
+package com.screenstudio
+
+import android.graphics.*
+import android.os.*
+import android.service.wallpaper.WallpaperService
+import android.view.SurfaceHolder
+
+class ClockWallpaper : WallpaperService() {
+    override fun onCreateEngine(): Engine = ClockEngine()
+
+    private inner class ClockEngine : Engine() {
+        private val handler = Handler(Looper.getMainLooper())
+        private val bg = Paint()
+        private var shown = false
+        private val tick = Runnable { frame() }
+
+        private fun frame() {
+            handler.removeCallbacks(tick)
+            if (!shown) return
+            val c = surfaceHolder.lockCanvas() ?: return
+            try {
+                val w = c.width.toFloat()
+                val h = c.height.toFloat()
+                bg.shader = LinearGradient(0f, 0f, w, h, 0xFF0F0C29.toInt(), 0xFF5B3FA8.toInt(), Shader.TileMode.CLAMP)
+                c.drawPaint(bg)
+                Clocks.draw(c, w / 2, h * 0.5f, w, Clocks.style(this@ClockWallpaper))
+            } finally {
+                surfaceHolder.unlockCanvasAndPost(c)
+            }
+            handler.postDelayed(tick, 1000)
+        }
+
+        override fun onVisibilityChanged(visible: Boolean) { shown = visible; frame() }
+        override fun onSurfaceChanged(h: SurfaceHolder, f: Int, w: Int, ht: Int) { frame() }
+        override fun onSurfaceDestroyed(h: SurfaceHolder) { shown = false; handler.removeCallbacks(tick) }
+    }
+}
+
+
+========== FILE: app/src/main/java/com/screenstudio/Clocks.kt ==========
+
+package com.screenstudio
+
+import android.content.Context
+import android.graphics.*
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import kotlin.math.*
+
+object Clocks {
+    private val colors = intArrayOf(Color.WHITE, 0xFF7DF9FF.toInt(), 0xFFFFD166.toInt(), 0xFFFF7AC6.toInt())
+    private val fonts = arrayOf("sans-serif-thin", "sans-serif-black", "serif", "monospace", "cursive")
+    // 5 fonts x 4 colours + 4 analog
+    const val COUNT = 24
+
+    fun prefs(c: Context) = c.getSharedPreferences("studio", Context.MODE_PRIVATE)
+    fun style(c: Context) = prefs(c).getInt("style", 0).coerceIn(0, COUNT - 1)
+    fun next(c: Context) = prefs(c).edit().putInt("style", (style(c) + 1) % COUNT).apply()
+
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    fun draw(canvas: Canvas, cx: Float, cy: Float, w: Float, style: Int) {
+        val now = LocalDateTime.now()
+        p.reset(); p.isAntiAlias = true
+        p.textAlign = Paint.Align.CENTER
+        p.setShadowLayer(8f, 0f, 2f, 0x99000000.toInt())
+        if (style < 20) {
+            p.color = colors[style % 4]
+            p.typeface = Typeface.create(fonts[style / 4], Typeface.NORMAL)
+            p.textSize = w * 0.22f
+            canvas.drawText(now.format(DateTimeFormatter.ofPattern("HH:mm")), cx, cy, p)
+        } else {
+            p.color = colors[style - 20]
+            val r = w * 0.2f
+            p.style = Paint.Style.STROKE
+            p.strokeCap = Paint.Cap.ROUND
+            p.strokeWidth = r * 0.04f
+            canvas.drawCircle(cx, cy - r * 0.4f, r, p)
+            fun hand(turn: Double, len: Float, width: Float) {
+                val a = turn * 2 * PI - PI / 2
+                p.strokeWidth = r * width
+                canvas.drawLine(cx, cy - r * 0.4f, cx + (cos(a) * r * len).toFloat(),
+                    cy - r * 0.4f + (sin(a) * r * len).toFloat(), p)
+            }
+            hand((now.hour % 12 + now.minute / 60.0) / 12, 0.5f, 0.09f)
+            hand(now.minute / 60.0, 0.75f, 0.06f)
+            hand(now.second / 60.0, 0.85f, 0.02f)
+            p.style = Paint.Style.FILL
+        }
+        p.typeface = Typeface.DEFAULT
+        p.textSize = w * 0.045f
+        canvas.drawText(now.format(DateTimeFormatter.ofPattern("EEEE, d MMMM")), cx, cy + w * 0.11f, p)
+    }
+}
+
+
+========== FILE: app/src/main/java/com/screenstudio/MainActivity.kt ==========
+
+package com.screenstudio
+
+import android.app.Activity
+import android.app.WallpaperManager
+import android.content.*
+import android.content.pm.ResolveInfo
+import android.graphics.Canvas
+import android.graphics.Color
+import android.os.*
+import android.provider.Settings
+import android.view.*
+import android.widget.*
+
+class MainActivity : Activity() {
+    private lateinit var grid: GridView
+    private lateinit var clock: View
+    private val handler = Handler(Looper.getMainLooper())
+    private val tick = object : Runnable {
+        override fun run() { clock.invalidate(); handler.postDelayed(this, 1000) }
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        clock = object : View(this) {
+            override fun onDraw(c: Canvas) =
+                Clocks.draw(c, width / 2f, height * 0.65f, width.toFloat(), Clocks.style(context))
+        }
+        clock.setOnClickListener { Clocks.next(this); clock.invalidate() }
+
+        val bar = LinearLayout(this)
+        fun button(label: String, action: () -> Unit) = bar.addView(Button(this).apply {
+            text = label
+            isAllCaps = false
+            setOnClickListener { open(action) }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        button("Default home") { startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
+        button("Wallpaper") { startActivity(Intent(Intent.ACTION_SET_WALLPAPER)) }
+        button("Lock clock") {
+            startActivity(Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).putExtra(
+                WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
+                ComponentName(this, ClockWallpaper::class.java)))
+        }
+
+        grid = GridView(this).apply { numColumns = 4; verticalSpacing = dp(16) }
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; fitsSystemWindows = true }
+        root.addView(clock, LinearLayout.LayoutParams(-1, dp(220)))
+        root.addView(grid, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(bar)
+        setContentView(root)
+    }
+
+    private fun open(action: () -> Unit) {
+        try { action() } catch (e: Exception) {
+            Toast.makeText(this, "Yeh phone par nahi khul raha", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun loadApps() {
+        val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = packageManager.queryIntentActivities(query, 0)
+            .sortedBy { it.loadLabel(packageManager).toString().lowercase() }
+        grid.adapter = object : ArrayAdapter<ResolveInfo>(this, 0, apps) {
+            override fun getView(i: Int, old: View?, parent: ViewGroup): View {
+                val t = old as? TextView ?: TextView(context).apply {
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    setTextColor(Color.WHITE)
+                    setShadowLayer(6f, 0f, 2f, Color.BLACK)
+                }
+                val app = apps[i]
+                t.text = app.loadLabel(packageManager)
+                val icon = app.loadIcon(packageManager)
+                icon.setBounds(0, 0, dp(52), dp(52))
+                t.setCompoundDrawables(null, icon, null, null)
+                return t
+            }
+        }
+        grid.setOnItemClickListener { _, _, i, _ ->
+            val a = apps[i].activityInfo
+            open { startActivity(Intent(query).setClassName(a.packageName, a.name)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        }
+    }
+
+    override fun onResume() { super.onResume(); loadApps(); handler.post(tick) }
+    override fun onPause() { super.onPause(); handler.removeCallbacks(tick) }
+
+    @Deprecated("Home screen stays open on back")
+    override fun onBackPressed() {}
+}
